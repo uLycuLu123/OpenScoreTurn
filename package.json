@@ -11,7 +11,7 @@
     "build:pages": "vite build --config vite.pages.config.ts && node scripts/finalize-pages.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run typecheck && npm run build:pages && node --test --test-isolation=none tests/pages-output.test.mjs",
+    "test": "npm run typecheck && npm run build:pages && node --test tests/pages-output.test.mjs",
     "lint": "eslint . --ignore-pattern pages-dist"
   },
   "dependencies": {

@@ -13,7 +13,13 @@ import {
 import { ChromaTracker } from "./lib/audio";
 import { listScores, removeScore, saveScore } from "./lib/db";
 import { OnlineScoreFollower, quantizeFeature } from "./lib/follower";
-import type { PageTransition, StoredScore, TrainingProfile } from "./lib/types";
+import type {
+  FeatureLayout,
+  ListeningMode,
+  PageTransition,
+  StoredScore,
+  TrainingProfile,
+} from "./lib/types";
 
 type ReaderMode = "read" | "teach" | "perform";
 type SessionState =
@@ -41,6 +47,7 @@ export function OpenScoreTurnPWA() {
   const [pageIndex, setPageIndex] = useState(0);
   const [featureCount, setFeatureCount] = useState(0);
   const [confidence, setConfidence] = useState(0);
+  const [listeningMode, setListeningMode] = useState<ListeningMode>("solo");
   const [message, setMessage] = useState<string | null>(null);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -211,8 +218,10 @@ export function OpenScoreTurnPWA() {
   };
 
   const openScore = (id: string) => {
+    const openingScore = scores.find((score) => score.id === id);
     stopAudio();
     setSelectedId(id);
+    setListeningMode(openingScore?.profile?.listeningMode ?? "solo");
     setReaderMode("read");
     setSessionState("idle");
     setFeatureCount(0);
@@ -234,6 +243,9 @@ export function OpenScoreTurnPWA() {
     setSessionState("idle");
     setFeatureCount(0);
     setConfidence(0);
+    if (mode === "perform" && selectedScore?.profile) {
+      setListeningMode(selectedScore.profile.listeningMode ?? "solo");
+    }
     pageRef.current = 0;
     setPageIndex(0);
   };
@@ -246,7 +258,7 @@ export function OpenScoreTurnPWA() {
     setFeatureCount(0);
     goToPage(0);
 
-    const tracker = new ChromaTracker();
+    const tracker = new ChromaTracker(listeningMode, "multiband-chroma-v2");
     trackerRef.current = tracker;
     try {
       await tracker.start((feature) => {
@@ -277,12 +289,14 @@ export function OpenScoreTurnPWA() {
     }
 
     const profile: TrainingProfile = {
-      version: 1,
+      version: 2,
       createdAt: new Date().toISOString(),
       sampleRate,
       intervalMs: 50,
       frames: trainingFramesRef.current,
       transitions: transitionsRef.current,
+      listeningMode,
+      featureLayout: "multiband-chroma-v2",
     };
     const updated = { ...selectedScore, profile };
     try {
@@ -299,7 +313,11 @@ export function OpenScoreTurnPWA() {
 
   const startPerformance = async (resetFollower: boolean) => {
     if (!selectedScore?.profile) return;
+    const profileMode = selectedScore.profile.listeningMode ?? "solo";
+    const featureLayout: FeatureLayout =
+      selectedScore.profile.featureLayout ?? "classic-chroma-v1";
     setMessage(null);
+    setListeningMode(profileMode);
     if (resetFollower || !followerRef.current) {
       followerRef.current = new OnlineScoreFollower(selectedScore.profile);
       followerRef.current.reset();
@@ -311,7 +329,7 @@ export function OpenScoreTurnPWA() {
       return;
     }
 
-    const tracker = new ChromaTracker();
+    const tracker = new ChromaTracker(profileMode, featureLayout);
     trackerRef.current = tracker;
     manualGraceFramesRef.current = 0;
     try {
@@ -490,8 +508,27 @@ export function OpenScoreTurnPWA() {
         <div className="control-copy">
           <p className="eyebrow">{readerMode === "read" ? "手动阅读" : readerMode === "teach" ? "教学模式" : "演奏模式"}</p>
           <strong>{controlTitle(readerMode, sessionState)}</strong>
-          <small>{controlDetail(readerMode, sessionState, featureCount)}</small>
+          <small>{controlDetail(readerMode, sessionState, featureCount, listeningMode, selectedScore.profile)}</small>
         </div>
+        {readerMode !== "read" && (
+          <div className="listening-mode" aria-label="教学或演奏环境">
+            <span>环境</span>
+            <button
+              className={listeningMode === "solo" ? "active" : ""}
+              onClick={() => setListeningMode("solo")}
+              disabled={readerMode === "perform" || sessionState === "teaching"}
+              aria-pressed={listeningMode === "solo"}
+              title={readerMode === "perform" ? "演奏时沿用教学时选择的模式" : "独奏：保留更多细节"}
+            >独奏</button>
+            <button
+              className={listeningMode === "ensemble" ? "active" : ""}
+              onClick={() => setListeningMode("ensemble")}
+              disabled={readerMode === "perform" || sessionState === "teaching"}
+              aria-pressed={listeningMode === "ensemble"}
+              title={readerMode === "perform" ? "演奏时沿用教学时选择的模式" : "合奏：加强弱声抑制与时间平滑"}
+            >合奏</button>
+          </div>
+        )}
         <div className="control-actions">
           {readerMode === "read" && (
             <button className="primary-button" onClick={() => changeMode(selectedScore.profile ? "perform" : "teach")}>
@@ -682,10 +719,22 @@ function controlTitle(mode: ReaderMode, state: SessionState): string {
   return "准备从第一页开始跟谱";
 }
 
-function controlDetail(mode: ReaderMode, state: SessionState, featureCount: number): string {
+function controlDetail(
+  mode: ReaderMode,
+  state: SessionState,
+  featureCount: number,
+  listeningMode: ListeningMode,
+  profile?: TrainingProfile,
+): string {
   if (mode === "read") return "支持方向键、Page Up / Down 和空格型蓝牙踏板";
   if (mode === "teach") {
-    return state === "teaching" ? `已采集 ${featureCount} 个本地声音特征；没有保存录音` : "点开始后允许麦克风，再开始演奏";
+    const description = listeningMode === "ensemble" ? "合奏会加强弱声抑制与时间平滑" : "独奏会保留更多音色和双音细节";
+    return state === "teaching"
+      ? `已采集 ${featureCount} 个本地声音特征；没有保存录音`
+      : `开始前选择环境。${description}`;
   }
-  return "失准时直接点页边或踩踏板；系统会以该页重新锚定";
+  if (!profile?.featureLayout) {
+    return "这是旧版教学数据；重新教学后可使用 v1.1 多音特征。";
+  }
+  return "演奏时沿用教学环境。失准时直接点页边或踩踏板重新锚定。";
 }

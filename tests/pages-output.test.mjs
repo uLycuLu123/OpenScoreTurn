@@ -28,3 +28,13 @@ test("PWA manifest and offline assets are publishable", async () => {
   assert.match(worker, /self\.registration\.scope/);
   assert.match(worker, /pdf\.worker\.min\.mjs/);
 });
+
+test("v1.1 publishes solo and ensemble listening controls", async () => {
+  const html = await readFile(new URL("index.html", outputRoot), "utf8");
+  const scriptPath = html.match(/src="\/OpenScoreTurn\/(assets\/index-[^"]+\.js)"/)?.[1];
+  assert.ok(scriptPath, "main JavaScript asset should be present");
+  const script = await readFile(new URL(`../pages-dist/${scriptPath}`, import.meta.url), "utf8");
+  assert.match(script, /独奏/);
+  assert.match(script, /合奏/);
+  assert.match(script, /multiband-chroma-v2/);
+});

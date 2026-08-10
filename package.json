@@ -1,6 +1,6 @@
 {
   "name": "openscoreturn-pwa",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -10,7 +10,8 @@
     "build": "npm run build:pages",
     "build:pages": "vite build --config vite.pages.config.ts && node scripts/finalize-pages.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "test": "npm run build:pages && node --test --test-isolation=none tests/pages-output.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && npm run build:pages && node --test --test-isolation=none tests/pages-output.test.mjs",
     "lint": "eslint . --ignore-pattern pages-dist"
   },
   "dependencies": {

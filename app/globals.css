@@ -663,6 +663,46 @@ button:focus-visible {
   font-size: 0.68rem;
 }
 
+.listening-mode {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.listening-mode > span {
+  padding-inline: 6px 4px;
+  color: rgba(255, 255, 255, 0.46);
+  font-size: 0.63rem;
+  font-weight: 760;
+}
+
+.listening-mode button {
+  min-height: 31px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 10px;
+  color: rgba(255, 255, 255, 0.56);
+  background: transparent;
+  font-size: 0.68rem;
+  font-weight: 760;
+  cursor: pointer;
+}
+
+.listening-mode button.active {
+  color: #fff;
+  background: rgba(117, 144, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(117, 144, 255, 0.25);
+}
+
+.listening-mode button:disabled {
+  cursor: default;
+}
+
 .toast {
   position: fixed;
   z-index: 50;
@@ -804,11 +844,18 @@ button:focus-visible {
   }
 
   .reader-controls {
-    gap: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
   }
 
   .control-copy small {
     display: none;
+  }
+
+  .listening-mode {
+    grid-column: 1 / -1;
+    justify-self: start;
   }
 }
 
@@ -884,4 +931,3 @@ button:focus-visible {
     animation-duration: 0.01ms !important;
   }
 }
-

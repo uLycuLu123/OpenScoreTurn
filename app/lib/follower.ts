@@ -1,4 +1,4 @@
-import type { PageTransition, TrainingProfile } from "./types";
+import type { ListeningMode, PageTransition, TrainingProfile } from "./types";
 
 export interface FollowerUpdate {
   referenceIndex: number;
@@ -6,19 +6,47 @@ export interface FollowerUpdate {
   transitions: PageTransition[];
 }
 
+interface FollowerSettings {
+  backwardWindow: number;
+  forwardWindow: number;
+  penalties: number[];
+  stableConfidence: number;
+  stableFramesRequired: number;
+  retainedCost: number;
+}
+
+const FOLLOWER_SETTINGS: Record<ListeningMode, FollowerSettings> = {
+  solo: {
+    backwardWindow: 12,
+    forwardWindow: 72,
+    penalties: [0.025, 0, 0.015, 0.045, 0.08],
+    stableConfidence: 0.08,
+    stableFramesRequired: 3,
+    retainedCost: 1.4,
+  },
+  ensemble: {
+    backwardWindow: 18,
+    forwardWindow: 88,
+    penalties: [0.035, 0, 0.012, 0.035, 0.065],
+    stableConfidence: 0.055,
+    stableFramesRequired: 5,
+    retainedCost: 1.65,
+  },
+};
+
 export function quantizeFeature(vector: number[]): number[] {
-  return Array.from({ length: 12 }, (_, index) =>
-    Math.round(Math.min(1, Math.max(0, vector[index] ?? 0)) * 255),
-  );
+  return vector.map((value) => Math.round(Math.min(1, Math.max(0, value)) * 255));
 }
 
 function dequantizeFeature(frame: number[]): number[] {
-  return Array.from({ length: 12 }, (_, index) => (frame[index] ?? 0) / 255);
+  return frame.map((value) => (Number.isFinite(value) ? value / 255 : 0));
 }
 
 export class OnlineScoreFollower {
   private readonly reference: number[][];
   private readonly transitions: PageTransition[];
+  private readonly settings: FollowerSettings;
+  private readonly featureWidth: number;
   private costs = new Map<number, number>([[0, 0]]);
   private nextTransitionIndex = 0;
   private stableFrames = 0;
@@ -27,30 +55,35 @@ export class OnlineScoreFollower {
   constructor(profile: TrainingProfile) {
     this.reference = profile.frames.map(dequantizeFeature);
     this.transitions = [...profile.transitions].sort((a, b) => a.frameIndex - b.frameIndex);
+    this.settings = FOLLOWER_SETTINGS[profile.listeningMode ?? "solo"];
+    this.featureWidth = this.reference[0]?.length ?? 0;
   }
 
   get isUsable(): boolean {
-    return this.reference.length >= 30 && this.transitions.length > 0;
+    return (
+      this.reference.length >= 30 &&
+      this.transitions.length > 0 &&
+      this.featureWidth > 0 &&
+      this.reference.every((frame) => frame.length === this.featureWidth)
+    );
   }
 
   process(liveFeature: number[]): FollowerUpdate {
-    if (!this.isUsable) {
-      return { referenceIndex: 0, confidence: 0, transitions: [] };
+    if (!this.isUsable || liveFeature.length !== this.featureWidth) {
+      return { referenceIndex: this.referenceIndex, confidence: 0, transitions: [] };
     }
 
-    const lower = Math.max(0, this.referenceIndex - 12);
-    const upper = Math.min(this.reference.length - 1, this.referenceIndex + 72);
+    const lower = Math.max(0, this.referenceIndex - this.settings.backwardWindow);
+    const upper = Math.min(this.reference.length - 1, this.referenceIndex + this.settings.forwardWindow);
     const nextCosts = new Map<number, number>();
     let minimum = Number.POSITIVE_INFINITY;
 
     for (let candidate = lower; candidate <= upper; candidate += 1) {
       let predecessor = Number.POSITIVE_INFINITY;
-      const penalties = [0.025, 0, 0.015, 0.045, 0.08];
-
-      for (let step = 0; step <= 4; step += 1) {
+      for (let step = 0; step < this.settings.penalties.length; step += 1) {
         const prior = this.costs.get(candidate - step);
         if (prior === undefined) continue;
-        predecessor = Math.min(predecessor, prior + penalties[step]);
+        predecessor = Math.min(predecessor, prior + this.settings.penalties[step]);
       }
 
       if (!Number.isFinite(predecessor)) continue;
@@ -67,7 +100,7 @@ export class OnlineScoreFollower {
     this.costs = new Map(
       [...nextCosts]
         .map(([index, cost]) => [index, cost - minimum] as const)
-        .filter(([, cost]) => cost < 1.4),
+        .filter(([, cost]) => cost < this.settings.retainedCost),
     );
 
     const ordered = [...this.costs].sort((left, right) => {
@@ -78,7 +111,7 @@ export class OnlineScoreFollower {
     const secondBest = ordered[1]?.[1] ?? best[1] + 0.55;
     const confidence = Math.min(1, Math.max(0, (secondBest - best[1]) / 0.55));
 
-    if (confidence >= 0.08) {
+    if (confidence >= this.settings.stableConfidence) {
       this.stableFrames += 1;
       this.referenceIndex = Math.max(this.referenceIndex, best[0]);
     } else {
@@ -86,7 +119,7 @@ export class OnlineScoreFollower {
     }
 
     const crossed: PageTransition[] = [];
-    if (this.stableFrames >= 3) {
+    if (this.stableFrames >= this.settings.stableFramesRequired) {
       while (
         this.nextTransitionIndex < this.transitions.length &&
         this.transitions[this.nextTransitionIndex].frameIndex <= this.referenceIndex
